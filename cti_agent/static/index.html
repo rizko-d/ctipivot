@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ctipivot — CTI brief</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: #0e1117; color: #dbe2ef; }
+  main { max-width: 960px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  h1 span { color: #58a6ff; }
+  p.tagline { margin: 0 0 20px; color: #8b949e; font-size: 0.9rem; }
+  form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 12px; }
+  input[type=text] { flex: 1 1 260px; padding: 9px 12px; border-radius: 8px; border: 1px solid #30363d; background: #0e1117; color: #dbe2ef; font-size: 0.95rem; }
+  input[type=number] { width: 84px; padding: 9px 8px; border-radius: 8px; border: 1px solid #30363d; background: #0e1117; color: #dbe2ef; }
+  label.opt { display: flex; align-items: center; gap: 6px; font-size: 0.85rem; color: #8b949e; }
+  button { padding: 9px 18px; border-radius: 8px; border: 0; background: #1f6feb; color: #fff; font-weight: 600; cursor: pointer; }
+  button:disabled { opacity: 0.5; cursor: wait; }
+  .status { margin: 14px 2px; font-size: 0.9rem; color: #8b949e; min-height: 1.2em; }
+  .error { color: #f85149; }
+  section { background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 16px; margin-top: 14px; }
+  section h2 { margin: 0 0 10px; font-size: 1rem; color: #58a6ff; }
+  .meta { display: flex; flex-wrap: wrap; gap: 14px; font-size: 0.85rem; color: #8b949e; }
+  .summary { line-height: 1.55; font-size: 0.95rem; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid #21262d; vertical-align: top; }
+  th { color: #8b949e; font-weight: 600; }
+  td.conf { font-weight: 700; white-space: nowrap; }
+  .conf-high { color: #3fb950; } .conf-mid { color: #d29922; } .conf-low { color: #f85149; }
+  code { background: #0e1117; padding: 1px 5px; border-radius: 4px; font-size: 0.85em; }
+  ul.edges { margin: 0; padding-left: 18px; font-size: 0.88rem; }
+  ul.issues { margin: 0; padding-left: 18px; font-size: 0.85rem; color: #d29922; }
+  details { margin-top: 14px; }
+  summary { cursor: pointer; color: #8b949e; font-size: 0.85rem; }
+  pre { background: #0e1117; border: 1px solid #30363d; border-radius: 8px; padding: 12px; overflow-x: auto; font-size: 0.8rem; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>cti<span>pivot</span></h1>
+  <p class="tagline">Pivot from a single IOC to a cited, confidence-scored CTI brief.</p>
+
+  <form id="form">
+    <input type="text" id="ioc" placeholder="IP, domain, URL, hash, email or CVE (e.g. CVE-2021-44228)" autocomplete="off">
+    <label class="opt"><input type="checkbox" id="demo" checked> demo (offline)</label>
+    <label class="opt">hops <input type="number" id="hops" min="0" max="3" value="1"></label>
+    <label class="opt">pivots <input type="number" id="pivots" min="1" max="5" value="2"></label>
+    <button type="submit" id="go">Investigate</button>
+  </form>
+  <div class="status" id="status"></div>
+
+  <div id="result" class="hidden">
+    <section>
+      <h2>Overview</h2>
+      <div class="meta" id="meta"></div>
+      <p class="summary" id="summary"></p>
+    </section>
+    <section>
+      <h2>Claims</h2>
+      <table><thead><tr><th>Confidence</th><th>Claim</th><th>Evidence</th></tr></thead><tbody id="claims"></tbody></table>
+    </section>
+    <section>
+      <h2>Evidence</h2>
+      <table><thead><tr><th>ID</th><th>Source</th><th>Rel.</th><th>Kind</th><th>Retrieved</th></tr></thead><tbody id="evidence"></tbody></table>
+    </section>
+    <section id="pivot-section">
+      <h2>Pivot graph</h2>
+      <ul class="edges" id="edges"></ul>
+      <p class="meta" id="cluster"></p>
+    </section>
+    <section id="issues-section">
+      <h2>Tool issues</h2>
+      <ul class="issues" id="issues"></ul>
+    </section>
+    <details>
+      <summary>Raw markdown brief</summary>
+      <pre id="markdown"></pre>
+    </details>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const escMap = { "&": "\u0026amp;", "<": "\u0026lt;", ">": "\u0026gt;", '"': "\u0026quot;", "'": "\u0026#39;" };
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => escMap[c]);
+const confClass = (c) => (c >= 60 ? "conf-high" : c >= 30 ? "conf-mid" : "conf-low");
+
+$("form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const ioc = $("ioc").value.trim();
+  if (!ioc) { $("status").textContent = "Enter an indicator first."; return; }
+  const button = $("go");
+  button.disabled = true;
+  $("status").className = "status";
+  $("status").textContent = "Investigating " + ioc + " ...";
+  $("result").classList.add("hidden");
+  try {
+    const response = await fetch("/api/investigate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ioc: ioc,
+        demo: $("demo").checked,
+        use_llm: false,
+        max_hops: parseInt($("hops").value, 10) || 0,
+        max_pivots: parseInt($("pivots").value, 10) || 3,
+      }),
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.detail || response.statusText);
+    render(payload.report, payload.markdown);
+    $("status").textContent = "";
+  } catch (err) {
+    $("status").className = "status error";
+    $("status").textContent = "Error: " + err.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+function render(report, markdown) {
+  $("meta").innerHTML = [
+    "IOC: <code>" + esc(report.ioc.value) + "</code>",
+    "Type: " + esc(report.ioc.type),
+    "Mode: " + (report.demo_mode ? "demo" : "live"),
+    "Evidence: " + report.evidence.length,
+    "Generated: " + esc(report.generated_at),
+  ].join(" &middot; ");
+  $("summary").textContent = report.summary;
+
+  $("claims").innerHTML = report.claims.map((claim) =>
+    "<tr><td class='conf " + confClass(claim.confidence) + "'>" + claim.confidence.toFixed(0) +
+    "</td><td>" + esc(claim.text) + "</td><td>" +
+    claim.evidence_ids.map((id) => "<code>" + esc(id) + "</code>").join(" ") + "</td></tr>"
+  ).join("");
+
+  $("evidence").innerHTML = report.evidence.map((item) =>
+    "<tr><td><code>" + esc(item.id) + "</code></td><td>" + esc(item.source) +
+    "</td><td>" + esc(item.reliability) + "</td><td>" + esc(item.kind) +
+    "</td><td>" + esc(item.retrieved_at) + "</td></tr>"
+  ).join("");
+
+  const edges = report.graph_edges || [];
+  $("pivot-section").classList.toggle("hidden", edges.length === 0);
+  $("edges").innerHTML = edges.map(([src, dst]) =>
+    "<li><code>" + esc(src) + "</code> &harr; <code>" + esc(dst) + "</code></li>"
+  ).join("");
+  $("cluster").innerHTML = edges.length
+    ? "Cluster members: " + (report.cluster_nodes || []).map((n) => "<code>" + esc(n) + "</code>").join(", ")
+    : "";
+
+  const issues = report.tool_errors || [];
+  $("issues-section").classList.toggle("hidden", issues.length === 0);
+  $("issues").innerHTML = issues.map((issue) => "<li>" + esc(issue) + "</li>").join("");
+
+  $("markdown").textContent = markdown;
+  $("result").classList.remove("hidden");
+}
+
+const params = new URLSearchParams(location.search);
+const initialIoc = params.get("ioc");
+if (initialIoc) {
+  $("ioc").value = initialIoc;
+  if (params.get("demo") === "0") $("demo").checked = false;
+  $("form").requestSubmit();
+}
+</script>
+</body>
+</html>

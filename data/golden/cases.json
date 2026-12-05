@@ -1,0 +1,48 @@
+[
+  {
+    "id": "demo-ip-threat-intel",
+    "mode": "demo",
+    "ioc": "185.220.101.45",
+    "expect": [
+      {"check": "topic_present", "topic": "malicious_infrastructure"},
+      {"check": "evidence_kind", "kind": "malware_c2"},
+      {"check": "min_confidence", "value": 40}
+    ]
+  },
+  {
+    "id": "demo-cve-known-exploited",
+    "mode": "demo",
+    "ioc": "CVE-2024-3400",
+    "expect": [
+      {"check": "topic_present", "topic": "exploitation"},
+      {"check": "evidence_kind", "kind": "kev_listing"}
+    ]
+  },
+  {
+    "id": "live-log4shell-in-kev",
+    "mode": "live",
+    "ioc": "CVE-2021-44228",
+    "expect": [
+      {"check": "evidence_kind", "kind": "kev_listing"},
+      {"check": "topic_present", "topic": "exploitation"}
+    ]
+  },
+  {
+    "id": "live-google-dns-benign",
+    "mode": "live",
+    "ioc": "8.8.8.8",
+    "expect": [
+      {"check": "no_topic", "topic": "threat_intel"},
+      {"check": "evidence_field", "kind": "geoip_context", "field": "country_code", "value": "US"}
+    ]
+  },
+  {
+    "id": "live-example-com-benign",
+    "mode": "live",
+    "ioc": "example.com",
+    "expect": [
+      {"check": "no_topic", "topic": "threat_intel"},
+      {"check": "evidence_kind", "kind": "rdap_registration"}
+    ]
+  }
+]
